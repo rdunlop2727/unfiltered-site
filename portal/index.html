@@ -785,6 +785,9 @@ async support() {
     <div style="display:flex;gap:14px;align-items:center"><button class="btn" type="submit">Save password</button><span class="toast" id="pwtoast" hidden></span></div>
    </form></section>
    <section class="panel c6"><h2>Sign out</h2><p style="margin:0 0 12px">Signing out on a shared computer keeps your details private.</p><button class="btn ghost" type="button" id="signout2">Sign out</button></section>
+   <section class="panel c6"><h2>Leave Unfiltered</h2>${p.deletion_requested_at
+     ? `<p style="margin:0">You asked us to delete your account and data on <b>${fmt(p.deletion_requested_at)}</b>. We'll do it within a month and email you when it's done. Changed your mind? Email <a href="mailto:hello@unfiltered-club.com">hello@unfiltered-club.com</a>.</p>`
+     : `<p style="margin:0 0 12px">You can ask us to delete your account and everything we hold about you. We'll do it within a month and email you to confirm.</p><button class="btn ghost" type="button" id="leave">Delete my account and data</button>`}<span class="toast" id="leavetoast" hidden></span></section>
    <section class="panel c12"><div class="subhead"><h2>Find the right help</h2><span class="label">Free, confidential UK services</span></div>
     <div class="chips" style="margin-top:12px">${["All",...new Set(DIR.map(d=>d[0]))].map((t,i)=>`<label><input type="radio" name="dirt" id="dt${i}" value="${t}" ${i===0?"checked":""}><span>${t}</span></label>`).join("")}</div>
     <div class="dir" id="dirlist">${DIR.map(d=>`<article data-t="${d[0]}"><span class="label" style="color:var(--accent)">${d[0]}</span><b>${d[1]}</b><p>${d[2]}</p>${d[3]?`<span class="num">${d[3]}</span>`:""}<a href="${d[4]}" target="_blank" rel="noopener">Visit website</a></article>`).join("")}</div>
@@ -862,7 +865,7 @@ async admin() {
   const nextWeek = (Math.max(0, ...S.fixtures.map(f=>f.week)) || 0) + 1;
   return `<div class="hero"><span class="label">League admin · ${esc(S.season?.name||"No season")}</span><h1>Run the <em>league</em></h1><span class="stroke"></span></div>
   <div class="stats">
-   <div class="stat"><span class="label">Players</span><span class="v">${players.length}</span><span class="s">${players.filter(p=>!p.team_id).length} without a team${players.some(p=>p.approved===false)?` · <b style="color:#b3541e">${players.filter(p=>p.approved===false).length} awaiting approval</b>`:""}</span></div>
+   <div class="stat"><span class="label">Players</span><span class="v">${players.length}</span><span class="s">${players.filter(p=>!p.team_id).length} without a team${players.some(p=>p.approved===false)?` · <b style="color:#b3541e">${players.filter(p=>p.approved===false).length} awaiting approval</b>`:""}${players.some(p=>p.deletion_requested_at)?` · <b style="color:var(--bad)">${players.filter(p=>p.deletion_requested_at).length} asked to be deleted</b>`:""}</span></div>
    <div class="stat"><span class="label">Teams</span><span class="v">${S.teams.length}</span><span class="s">${esc(S.season?.name||"")}</span></div>
    <div class="stat"><span class="label">Website sign-ups</span><span class="v">${signups.length}</span><span class="s">${signups.filter(x=>(x.status||"new")==="new").length} waiting for approval</span></div>
    <div class="stat"><span class="label">Open concerns</span><span class="v">${concerns.length}</span><span class="s">With welfare lead</span></div>
@@ -874,7 +877,7 @@ async admin() {
      <td style="text-align:left"><select class="inp" id="pt-${p.id}" aria-label="Team for ${esc(fullName(p))}">${teamOpts(p.team_id)}</select></td>
      <td style="text-align:left"><select class="inp" id="pr-${p.id}" aria-label="Role for ${esc(fullName(p))}">${roleOpts(p.role)}</select></td>
      <td>${p.approved===false?`<button class="btn sm" data-papprove="${p.id}">Approve</button>`:`<span style="color:#2b6a1f;font-weight:700">Approved</span>`}</td>
-     <td><button class="btn sm ghost" data-psave="${p.id}">Save</button></td></tr>`).join("") || `<tr><td colspan="7" style="text-align:left">No players yet.</td></tr>`}
+     <td style="white-space:nowrap"><button class="btn sm ghost" data-psave="${p.id}">Save</button>${p.id!==S.user.id?` <button class="btn sm ghost" data-pdel="${p.id}" data-pname="${esc(fullName(p)||p.email)}" style="border-color:var(--bad);color:var(--bad)">Delete</button>`:""}${p.deletion_requested_at?`<div style="font-size:12px;color:var(--bad);margin-top:4px">Asked to be deleted ${fmt(p.deletion_requested_at)}</div>`:""}</td></tr>`).join("") || `<tr><td colspan="7" style="text-align:left">No players yet.</td></tr>`}
    </tbody></table></div><span class="toast" id="pltoast" hidden></span></section>
    <section class="panel c6"><h2>Teams</h2>
     <ul class="list">${S.teams.map(t=>`<li style="flex-wrap:wrap;gap:8px"><span style="display:flex;gap:8px;align-items:center;flex:1 1 220px"><input type="color" id="tcol-${t.id}" value="${esc(t.colour||"#2b6a1f")}" aria-label="Colour of ${esc(t.name)}" style="width:40px;height:36px;border:1px solid var(--line);border-radius:6px;padding:2px;background:var(--bg);flex:none"><input type="text" id="tname-${t.id}" value="${esc(t.name)}" aria-label="Name of ${esc(t.name)}" style="flex:1;min-width:120px"></span>
@@ -962,6 +965,11 @@ support() {
     if (error) return toast("pwtoast", friendly(error), true);
     $("pw1").value = $("pw2").value = ""; toast("pwtoast", "Password saved. Use it next time you sign in."); };
   $("signout2").onclick = () => sb.auth.signOut();
+  if ($("leave")) $("leave").onclick = async () => {
+    if (!confirm("Ask Unfiltered to delete your account and all your data? This can't be undone once it's done.")) return;
+    $("leave").disabled = true;
+    try { await q(sb.rpc("request_account_deletion")); S.profile.deletion_requested_at = new Date().toISOString(); await go("support"); toast("leavetoast", "Request sent. We'll email you when it's done."); }
+    catch (e) { $("leave").disabled = false; toast("leavetoast", errMsg(e), true); } };
   $("mydet").onsubmit = async e => { e.preventDefault();
     try { await saveMedical("d"); await q(sb.from("profiles").update({ mobile:$("d-mob").value.trim(), position:$("d-pos").value, emergency_name:$("d-ecn").value.trim(), emergency_phone:$("d-ecp").value.trim(),
       reminder_channel:(document.querySelector("[name=chan]:checked")||{}).value || "WhatsApp" }).eq("id", S.user.id)); toast("dtoast","Saved"); }
@@ -987,6 +995,12 @@ ref() {
   document.querySelectorAll("[data-postpone]").forEach(b => b.onclick = async () => { await q(sb.from("fixtures").update({ status:"postponed" }).eq("id", +b.dataset.postpone)); await refresh("ref"); });
 },
 admin() {
+  document.querySelectorAll("[data-pdel]").forEach(b => b.onclick = async () => {
+    const name = b.dataset.pname;
+    if (!confirm(`Permanently delete ${name}? This removes their account, check-ins, medical info and all other data. It can't be undone.`)) return;
+    b.disabled = true;
+    try { await q(sb.rpc("admin_delete_player", { p: b.dataset.pdel })); await refresh("admin"); toast("pltoast", `${name} has been deleted`); }
+    catch (e) { b.disabled = false; toast("pltoast", errMsg(e), true); } });
   document.querySelectorAll("[data-papprove]").forEach(b => b.onclick = async () => { b.disabled = true;
     try { await q(sb.from("profiles").update({ approved:true }).eq("id", b.dataset.papprove)); await refresh("admin"); toast("pltoast","Player approved – they now have full access"); }
     catch (e) { b.disabled = false; toast("pltoast", errMsg(e), true); } });
