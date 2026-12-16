@@ -786,7 +786,7 @@ async admin() {
   <div class="stats">
    <div class="stat"><span class="label">Players</span><span class="v">${players.length}</span><span class="s">${players.filter(p=>!p.team_id).length} without a team</span></div>
    <div class="stat"><span class="label">Teams</span><span class="v">${S.teams.length}</span><span class="s">${esc(S.season?.name||"")}</span></div>
-   <div class="stat"><span class="label">Website sign-ups</span><span class="v">${signups.length}</span><span class="s">Register your interest</span></div>
+   <div class="stat"><span class="label">Website sign-ups</span><span class="v">${signups.length}</span><span class="s">${signups.filter(x=>(x.status||"new")==="new").length} waiting for approval</span></div>
    <div class="stat"><span class="label">Open concerns</span><span class="v">${concerns.length}</span><span class="s">With welfare lead</span></div>
   </div>
   <div class="grid">
@@ -811,8 +811,12 @@ async admin() {
      <div class="field"><label for="fk">Kick-off</label><select class="inp" id="fk"><option>19:00</option><option>19:40</option><option>20:20</option></select></div></div>
      <button class="btn sm" type="submit" style="justify-self:start" ${S.teams.length<2?"disabled":""}>Add fixture</button></form><span class="toast" id="ftoast" hidden></span>
     <p style="margin:10px 0 0;font-size:13px;color:var(--muted)">${S.fixtures.length} fixtures this season.</p></section>
-   <section class="panel c6"><h2>Website sign-ups</h2><div class="tablebox"><table><thead><tr><th style="text-align:left">Name</th><th style="text-align:left">Email</th><th style="text-align:left">Mobile</th><th style="text-align:left">Joining as</th><th>Date</th></tr></thead><tbody>
-    ${signups.map(s=>`<tr><td class="tm" style="text-align:left">${esc(s.full_name)}</td><td style="text-align:left;font-family:var(--body)">${esc(s.email)}</td><td style="text-align:left">${esc(s.mobile)}</td><td style="text-align:left;font-family:var(--body)">${esc(s.joining_as)}${s.position?" · "+esc(s.position):""}</td><td>${fmt(s.created_at)}</td></tr>`).join("") || `<tr><td colspan="5" style="text-align:left">None yet.</td></tr>`}
+   <section class="panel c12"><h2>Website sign-ups</h2><p style="margin:0 0 10px;font-size:13px;color:var(--muted)">Approve sends them an email from hello@unfiltered-club.com inviting them to create their player account. Decline sends nothing.</p><span class="toast" id="sgtoast" hidden></span><div class="tablebox"><table><thead><tr><th style="text-align:left">Name</th><th style="text-align:left">Email</th><th style="text-align:left">Mobile</th><th style="text-align:left">Joining as</th><th>Date</th><th>Status</th><th></th></tr></thead><tbody>
+    ${[...signups].sort((a,b)=>((a.status||"new")==="new"?0:1)-((b.status||"new")==="new"?0:1)).map(s=>{ const st=s.status||"new";
+      const badge = st==="approved" ? `<span style="color:#2b6a1f;font-weight:700">Approved</span>` : st==="declined" ? `<span style="color:var(--muted)">Declined</span>` : `<span style="color:#b3541e;font-weight:700">New</span>`;
+      const acts = st==="new" ? `<button class="btn sm" data-sgap="${s.id}">Approve</button> <button class="btn sm ghost" data-sgdec="${s.id}">Decline</button>`
+        : `<button class="btn sm ghost" data-sgundo="${s.id}" title="Move back to New">Undo</button>`;
+      return `<tr><td class="tm" style="text-align:left">${esc(s.full_name)}</td><td style="text-align:left;font-family:var(--body)">${esc(s.email)}</td><td style="text-align:left">${esc(s.mobile)}</td><td style="text-align:left;font-family:var(--body)">${esc(s.joining_as)}${s.position?" · "+esc(s.position):""}</td><td>${fmt(s.created_at)}</td><td>${badge}</td><td style="white-space:nowrap">${acts}</td></tr>`; }).join("") || `<tr><td colspan="7" style="text-align:left">None yet.</td></tr>`}
    </tbody></table></div></section>
    <section class="panel c6"><h2>Add an event</h2><form id="evf" style="gap:10px">
     <div class="field"><label for="et">Title</label><input type="text" id="et" required></div>
@@ -916,6 +920,13 @@ admin() {
   $("evf").onsubmit = async e => { e.preventDefault();
     try { await q(sb.from("events").insert({ title:$("et").value.trim(), description:$("ed").value.trim(), starts_at:new Date($("es").value).toISOString(), points:+$("ep").value||0 }));
       await refresh("admin"); } catch (err) { toast("etoast", errMsg(err), true); } };
+  const sgSet = async (id, status, msg) => {
+    try { await q(sb.from("interest_signups").update({ status, reviewed_at: new Date().toISOString() }).eq("id", id)); await refresh("admin"); toast("sgtoast", msg); }
+    catch (e) { toast("sgtoast", errMsg(e), true); } };
+  document.querySelectorAll("[data-sgap]").forEach(b => b.onclick = () => { const r = b.closest("tr"); const name = r ? r.cells[0].textContent : "this person";
+    if (confirm(`Approve ${name}? They'll get an email inviting them to create their player account.`)) { b.disabled = true; sgSet(+b.dataset.sgap, "approved", "Approved – invite email on its way"); } });
+  document.querySelectorAll("[data-sgdec]").forEach(b => b.onclick = () => { b.disabled = true; sgSet(+b.dataset.sgdec, "declined", "Marked as declined"); });
+  document.querySelectorAll("[data-sgundo]").forEach(b => b.onclick = () => { b.disabled = true; sgSet(+b.dataset.sgundo, "new", "Moved back to New"); });
   document.querySelectorAll("[data-close]").forEach(b => b.onclick = async () => { await q(sb.from("welfare_concerns").update({ status:"closed" }).eq("id", +b.dataset.close)); await go("admin"); });
 }
 };
