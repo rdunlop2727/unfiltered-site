@@ -412,6 +412,32 @@ async function loadAll() {
   S.teams = S.season ? await q(sb.from("teams").select("*").eq("season_id", S.season.id).order("name")) : [];
   S.fixtures = S.season ? await q(sb.from("fixtures").select("*").eq("season_id", S.season.id).order("match_date").order("kickoff")) : [];
   S.squad = S.profile?.team_id ? await q(sb.rpc("my_squad")) : [];
+  S.medical = await q(sb.from("medical_info").select("*").eq("player_id", uid).maybeSingle());
+}
+
+// ---------- emergency & medical ----------
+function medicalFields(pf) {
+  const m = S.medical;
+  return `<fieldset><legend>Medical info for emergencies <small>optional</small></legend>
+    <div class="field"><label for="${pf}-med">Anything we should know in an emergency? <small>For example asthma, epilepsy, diabetes, a heart condition, allergies or medication. Leave blank if there's nothing.</small></label><textarea id="${pf}-med" maxlength="500">${esc(m?.details)}</textarea></div>
+    <div class="toggle"><input type="checkbox" id="${pf}-medok" ${m?"checked":""}><div><label for="${pf}-medok">I agree to Unfiltered storing this health information</label><small>Only the league admin and welfare lead can see it, so they can help you in an emergency. Clear the box and save to delete it.</small></div></div></fieldset>`;
+}
+async function saveMedical(pf) {
+  const txt = $(pf+"-med").value.trim();
+  if (!txt) { await q(sb.from("medical_info").delete().eq("player_id", S.user.id)); S.medical = null; $(pf+"-medok").checked = false; return; }
+  if (!$(pf+"-medok").checked) throw new Error("Please tick the box to agree to us storing your medical info, or leave it blank.");
+  const row = { player_id:S.user.id, details:txt, consented_at:new Date().toISOString(), updated_at:new Date().toISOString() };
+  await q(sb.from("medical_info").upsert(row, { onConflict:"player_id" }));
+  S.medical = row;
+}
+const telLink = n => n ? `<a href="tel:${esc(String(n).replace(/[^0-9+]/g,""))}">${esc(n)}</a>` : "—";
+function emergencyTable(list, med) {
+  const showMed = !!med, teamName = id => S.teams.find(t=>t.id===id)?.name || "—";
+  const rows = [...list].sort((a,b)=>fullName(a).localeCompare(fullName(b))).map(p => {
+    const m = showMed ? med.find(x=>x.player_id===p.id) : null;
+    return `<tr><td class="tm" style="text-align:left">${esc(fullName(p))}</td><td style="text-align:left;font-family:var(--body)">${esc(teamName(p.team_id))}</td><td style="text-align:left">${telLink(p.mobile)}</td><td style="text-align:left;font-family:var(--body)">${esc(p.emergency_name||"—")}</td><td style="text-align:left">${telLink(p.emergency_phone)}</td>${showMed?`<td style="text-align:left;font-family:var(--body);max-width:32ch">${m?`<b style="color:var(--bad)">${esc(m.details)}</b>`:`<span style="color:var(--muted)">None given</span>`}</td>`:""}</tr>`; }).join("");
+  return `<div class="tablebox"><table><thead><tr><th style="text-align:left">Player</th><th style="text-align:left">Team</th><th style="text-align:left">Mobile</th><th style="text-align:left">Emergency contact</th><th style="text-align:left">Their phone</th>${showMed?`<th style="text-align:left">Medical info</th>`:""}</tr></thead><tbody>${rows || `<tr><td colspan="6" style="text-align:left">No players yet.</td></tr>`}</tbody></table></div>
+   <p style="margin:10px 0 0;font-size:12.5px;color:var(--muted)">In an emergency call 999 first. Tap a number to call it from your phone.${showMed?" Medical info is private: only the league admin and welfare lead can see it.":""}</p>`;
 }
 
 // ---------- shell ----------
@@ -530,6 +556,7 @@ function onboardView() {
    <fieldset><legend>Emergency contact</legend><div class="row2">
     <div class="field"><label for="o-ecn">Name</label><input type="text" id="o-ecn" required value="${esc(p.emergency_name)}"></div>
     <div class="field"><label for="o-ecp">Phone</label><input type="tel" id="o-ecp" required value="${esc(p.emergency_phone)}"></div></div></fieldset>
+   ${medicalFields("o")}
    <fieldset><legend>Before you play</legend>
     <div class="toggle"><input type="checkbox" id="o-18" required><div><label for="o-18">I'm 18 or over</label></div></div>
     <div class="toggle"><input type="checkbox" id="o-fit" required><div><label for="o-fit">I'm fit to play, and I'll tell the league about anything that affects my safety on the pitch</label></div></div>
@@ -542,6 +569,7 @@ function wireOnboard() {
   $("onbf").onsubmit = async e => {
     e.preventDefault();
     try {
+      await saveMedical("o");
       await q(sb.from("profiles").update({ first_name:$("o-first").value.trim(), last_name:$("o-last").value.trim(), mobile:$("o-mob").value.trim(),
         position:$("o-pos").value, emergency_name:$("o-ecn").value.trim(), emergency_phone:$("o-ecp").value.trim() }).eq("id", S.user.id));
       await refresh("home");
@@ -552,6 +580,7 @@ function privacyNotice() {
   return `<h2>Privacy notice</h2><div style="display:grid;gap:10px;max-width:75ch;font-size:14.5px">
    <p style="margin:0"><b>Who we are.</b> Unfiltered runs this league and is responsible for your data. To ask about your data, use this Support page or speak to an organiser on any match night.</p>
    <p style="margin:0"><b>What we hold.</b> Your name, email, mobile, emergency contact, position, team, availability, results, votes, buddy calls and event sign-ups, to run the league and your membership.</p>
+   <p style="margin:0"><b>Medical info is optional.</b> If you choose to tell us about a health condition, allergy or medication, we keep it only with your explicit consent so we can help you in an emergency. Only the league admin and welfare lead can see it, and you can delete it any time in Support.</p>
    <p style="margin:0"><b>Wellbeing check-ins are optional.</b> They are health data, so we only keep them with your explicit consent. Withdraw it any time in Support and all your check-ins are deleted straight away.</p>
    <p style="margin:0"><b>Who sees what.</b> Only you see your check-ins. Your captain is told only if you score 3 or under and ticked "let my captain know". Team averages are anonymous and need at least 3 check-ins. Teammates never see your contact details.</p>
    <p style="margin:0"><b>Where it's stored.</b> Supabase, on servers in London. We never sell your data.</p>
@@ -729,6 +758,7 @@ async support() {
     <div class="field"><label for="d-pos">Position</label><select class="inp" id="d-pos">${["Any position","Goalkeeper","Defender","Midfield","Forward"].map(x=>`<option ${p.position===x?"selected":""}>${x}</option>`).join("")}</select></div>
     <div class="field"><label for="d-ecn">Emergency contact</label><input type="text" id="d-ecn" value="${esc(p.emergency_name)}"></div>
     <div class="field"><label for="d-ecp">Their phone</label><input type="tel" id="d-ecp" value="${esc(p.emergency_phone)}"></div></div>
+    ${medicalFields("d")}
     <fieldset><legend>How should we remind you?</legend><div class="chips">${["WhatsApp","Text","Email"].map(x=>`<label><input type="radio" name="chan" id="ch-${x}" value="${x}" ${(p.reminder_channel||"WhatsApp")===x?"checked":""}><span>${x}</span></label>`).join("")}</div></fieldset>
     <div style="display:flex;gap:14px;align-items:center"><button class="btn" type="submit">Save details</button><span class="toast" id="dtoast" hidden></span></div>
    </form></section>
@@ -754,7 +784,7 @@ async captain() {
   const own = !!mine && mine.id === t.id;
   const nf = S.fixtures.find(f => f.status === "scheduled" && f.match_date >= today() && (f.home_team_id === t.id || f.away_team_id === t.id));
   S.capFixture = nf?.id;
-  const squad = own ? S.squad : await q(sb.from("profiles").select("id,first_name,last_name,position,role").eq("team_id", t.id).order("first_name"));
+  const squad = await q(sb.from("profiles").select("id,first_name,last_name,position,role,team_id,mobile,emergency_name,emergency_phone").eq("team_id", t.id).order("first_name"));
   const alerts = own ? await q(sb.rpc("captain_alerts", {})) : [];
   const av = nf ? await q(sb.from("availability").select("player_id,status").eq("fixture_id", nf.id)) : [];
   const hq = nf ? await q(sb.from("huddle_questions").select("question").eq("fixture_id", nf.id).eq("team_id", t.id).maybeSingle()) : null;
@@ -773,6 +803,7 @@ async captain() {
    ${nf?`<section class="panel huddle c12"><span class="label">Huddle question for ${fmt(nf.match_date)}</span>
     <div class="chips" style="margin-top:12px">${HQ.map((x,i)=>`<label><input type="radio" name="hq" id="hq${i}" value="${esc(x)}" ${hq?.question===x?"checked":""}><span style="border-color:color-mix(in srgb,var(--accent-ink) 30%,transparent)">${esc(x)}</span></label>`).join("")}</div>
     <p>Players see it on their My week page. <span class="toast" id="hqtoast" hidden style="color:var(--sun)"></span></p></section>`:""}
+   <section class="panel c12"><h2>Emergency contacts</h2>${emergencyTable(squad)}</section>
    <section class="panel c12"><form id="concf" style="gap:10px"><div class="field"><label for="conc">Welfare concern <small>goes only to the welfare lead and league admin</small></label><textarea id="conc" required placeholder="Who, and what you noticed"></textarea></div>
     <div style="display:flex;gap:12px;align-items:center"><button class="btn sm" type="submit">Send to welfare lead</button><span class="toast" id="concto" hidden></span></div></form></section>
   </div>`;
@@ -791,11 +822,15 @@ async ref() {
      <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><button class="btn" type="submit">Save result</button><button class="btn ghost sm" type="button" data-postpone="${f.id}">Postponed</button><span class="toast" id="rt${f.id}" hidden></span></div></form></section>`).join("")}`;
 },
 async welfare() {
-  const concerns = await q(sb.from("welfare_concerns").select("*").eq("status","open").order("created_at",{ascending:false}));
+  const [concerns, players, medical] = await Promise.all([
+    q(sb.from("welfare_concerns").select("*").eq("status","open").order("created_at",{ascending:false})),
+    q(sb.from("profiles").select("id,first_name,last_name,team_id,mobile,emergency_name,emergency_phone")),
+    q(sb.from("medical_info").select("player_id,details"))]);
   return `<div class="hero"><span class="label">Welfare</span><h1>Welfare <em>concerns</em></h1><span class="stroke"></span>
    <p>Concerns raised privately by captains and players. Only the welfare lead and league admin can see this page.</p></div>
   <div class="grid">
    <section class="panel c12"><h2>Open concerns</h2>${concerns.length?`<ul class="list">${concerns.map(c=>`<li><span><b>${fmt(c.created_at)}</b> · ${esc(c.note)}</span><button class="btn sm ghost" data-close="${c.id}">Mark closed</button></li>`).join("")}</ul>`:`<p style="margin:0">No open concerns.</p>`}</section>
+   <section class="panel c12"><h2>Emergency contacts</h2>${emergencyTable(players, medical)}</section>
    <section class="panel c12"><h2>If someone is at risk</h2><p style="margin:0">If anyone is at immediate risk, call 999. For urgent mental health support, call NHS 111 and choose the mental health option, or Samaritans on 116 123 (free, 24/7).</p></section>
   </div>`;
 },
@@ -805,6 +840,7 @@ async admin() {
     q(sb.from("profiles").select("*").order("created_at",{ascending:false})),
     q(sb.from("welfare_concerns").select("*").eq("status","open").order("created_at",{ascending:false})),
     q(sb.from("events").select("*").order("starts_at",{ascending:false}).limit(20))]);
+  const medical = await q(sb.from("medical_info").select("player_id,details"));
   const teamOpts = sel => `<option value="">No team</option>` + S.teams.map(t=>`<option value="${t.id}" ${t.id===sel?"selected":""}>${esc(t.name)}</option>`).join("");
   const roleOpts = sel => ["player","captain","ref","welfare","admin"].map(r=>`<option ${r===sel?"selected":""}>${r}</option>`).join("");
   const nextWeek = (Math.max(0, ...S.fixtures.map(f=>f.week)) || 0) + 1;
@@ -816,6 +852,7 @@ async admin() {
    <div class="stat"><span class="label">Open concerns</span><span class="v">${concerns.length}</span><span class="s">With welfare lead</span></div>
   </div>
   <div class="grid">
+   <section class="panel c12"><h2>Emergency contacts</h2>${emergencyTable(players, medical)}</section>
    <section class="panel c12"><h2>Players</h2><div class="tablebox"><table><thead><tr><th style="text-align:left">Name</th><th style="text-align:left">Email</th><th style="text-align:left">Mobile</th><th style="text-align:left">Team</th><th style="text-align:left">Role</th><th></th></tr></thead><tbody>
     ${players.map(p=>`<tr><td class="tm" style="text-align:left">${esc(fullName(p))}</td><td style="text-align:left;font-family:var(--body)">${esc(p.email)}</td><td style="text-align:left">${esc(p.mobile)}</td>
      <td style="text-align:left"><select class="inp" id="pt-${p.id}" aria-label="Team for ${esc(fullName(p))}">${teamOpts(p.team_id)}</select></td>
@@ -909,7 +946,7 @@ support() {
     $("pw1").value = $("pw2").value = ""; toast("pwtoast", "Password saved. Use it next time you sign in."); };
   $("signout2").onclick = () => sb.auth.signOut();
   $("mydet").onsubmit = async e => { e.preventDefault();
-    try { await q(sb.from("profiles").update({ mobile:$("d-mob").value.trim(), position:$("d-pos").value, emergency_name:$("d-ecn").value.trim(), emergency_phone:$("d-ecp").value.trim(),
+    try { await saveMedical("d"); await q(sb.from("profiles").update({ mobile:$("d-mob").value.trim(), position:$("d-pos").value, emergency_name:$("d-ecn").value.trim(), emergency_phone:$("d-ecp").value.trim(),
       reminder_channel:(document.querySelector("[name=chan]:checked")||{}).value || "WhatsApp" }).eq("id", S.user.id)); toast("dtoast","Saved"); }
     catch (err) { toast("dtoast", errMsg(err), true); } };
 },
