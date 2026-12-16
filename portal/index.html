@@ -437,7 +437,7 @@ function emergencyTable(list, med) {
   const rows = [...list].sort((a,b)=>fullName(a).localeCompare(fullName(b))).map(p => {
     const m = showMed ? med.find(x=>x.player_id===p.id) : null;
     return `<tr><td class="tm" style="text-align:left">${esc(fullName(p))}</td><td style="text-align:left;font-family:var(--body)">${esc(teamName(p.team_id))}</td><td style="text-align:left">${telLink(p.mobile)}</td><td style="text-align:left;font-family:var(--body)">${esc(p.emergency_name||"—")}</td><td style="text-align:left">${telLink(p.emergency_phone)}</td>${showMed?`<td style="text-align:left;font-family:var(--body);max-width:32ch">${m?`<b style="color:var(--bad)">${esc(m.details)}</b>`:`<span style="color:var(--muted)">None given</span>`}</td>`:""}</tr>`; }).join("");
-  return `<div class="tablebox"><table><thead><tr><th style="text-align:left">Player</th><th style="text-align:left">Team</th><th style="text-align:left">Mobile</th><th style="text-align:left">Emergency contact</th><th style="text-align:left">Their phone</th>${showMed?`<th style="text-align:left">Medical info</th>`:""}</tr></thead><tbody>${rows || `<tr><td colspan="6" style="text-align:left">No players yet.</td></tr>`}</tbody></table></div>
+  return `<div class="tablebox"><table><thead><tr><th style="text-align:left">Player</th><th style="text-align:left">Team</th><th style="text-align:left">Mobile</th><th style="text-align:left">Emergency contact</th><th style="text-align:left">Emergency contact number</th>${showMed?`<th style="text-align:left">Medical info</th>`:""}</tr></thead><tbody>${rows || `<tr><td colspan="6" style="text-align:left">No players yet.</td></tr>`}</tbody></table></div>
    <p style="margin:10px 0 0;font-size:12.5px;color:var(--muted)">In an emergency call 999 first. Tap a number to call it from your phone.${showMed?" Medical info is private: only the league admin and welfare lead can see it.":""}</p>`;
 }
 
@@ -773,7 +773,7 @@ async support() {
     <div class="row2"><div class="field"><label for="d-mob">Mobile</label><input type="tel" id="d-mob" value="${esc(p.mobile)}"></div>
     <div class="field"><label for="d-pos">Position</label><select class="inp" id="d-pos">${["Any position","Goalkeeper","Defender","Midfield","Forward"].map(x=>`<option ${p.position===x?"selected":""}>${x}</option>`).join("")}</select></div>
     <div class="field"><label for="d-ecn">Emergency contact</label><input type="text" id="d-ecn" value="${esc(p.emergency_name)}"></div>
-    <div class="field"><label for="d-ecp">Their phone</label><input type="tel" id="d-ecp" value="${esc(p.emergency_phone)}"></div></div>
+    <div class="field"><label for="d-ecp">Emergency contact number</label><input type="tel" id="d-ecp" value="${esc(p.emergency_phone)}"></div></div>
     ${medicalFields("d")}
     <fieldset><legend>How should we remind you?</legend><div class="chips">${["WhatsApp","Text","Email"].map(x=>`<label><input type="radio" name="chan" id="ch-${x}" value="${x}" ${(p.reminder_channel||"WhatsApp")===x?"checked":""}><span>${x}</span></label>`).join("")}</div></fieldset>
     <div style="display:flex;gap:14px;align-items:center"><button class="btn" type="submit">Save details</button><span class="toast" id="dtoast" hidden></span></div>
