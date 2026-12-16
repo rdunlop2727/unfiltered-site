@@ -369,6 +369,14 @@ const role = () => S.profile?.role || "player";
 const isAdmin = () => role() === "admin";
 const isRef = () => ["ref","admin"].includes(role());
 const isWelfare = () => ["welfare","admin"].includes(role());
+// Who can open each role page. Admin sees everything; everyone else only their own role's page.
+const ACCESS = {
+  captain: () => isAdmin() || isCaptain() || role() === "captain",
+  ref:     () => isRef(),
+  welfare: () => isWelfare(),
+  admin:   () => isAdmin(),
+};
+const canSee = v => !ACCESS[v] || ACCESS[v]();
 const crest = (id, s=56) => `<div class="crest" style="background:${esc(teamColour(id))};width:${s}px;height:${s}px;font-size:${s*.36}px">${esc(initials(teamName(id).replace(/FC/g,"")))}</div>`;
 const myFixtures = () => S.fixtures.filter(f => S.profile?.team_id && (f.home_team_id === S.profile.team_id || f.away_team_id === S.profile.team_id));
 const nextFixture = () => myFixtures().find(f => f.status === "scheduled" && f.match_date >= today());
@@ -409,9 +417,10 @@ async function loadAll() {
 // ---------- shell ----------
 function navHtml() {
   const tabs = [["home","My week"],["fixtures","Fixtures"],["table","League"],["checkin","Check-in"],["team","My team"],["events","Off the pitch"],["support","Support"]];
-  if (isCaptain() || isAdmin()) tabs.push(["captain","Captain"]);
-  if (isRef()) tabs.push(["ref","Ref"]);
-  if (isAdmin()) tabs.push(["admin","League admin"]);
+  if (canSee("captain")) tabs.push(["captain","Captain"]);
+  if (canSee("ref")) tabs.push(["ref","Ref"]);
+  if (canSee("welfare")) tabs.push(["welfare","Welfare"]);
+  if (canSee("admin")) tabs.push(["admin","League admin"]);
   return tabs.map(([v,t]) => `<button role="tab" data-v="${v}" aria-selected="${S.view===v}">${t}</button>`).join("");
 }
 function renderShell() {
@@ -421,6 +430,7 @@ function renderShell() {
   if ($("signout")) $("signout").onclick = async () => { await sb.auth.signOut(); };
 }
 async function go(v) {
+  if (S.user && S.profile && !canSee(v)) v = "home";
   S.view = v; renderShell();
   const app = $("app");
   try {
@@ -737,21 +747,28 @@ async support() {
   </div>`;
 },
 async captain() {
-  const t = myTeam(); const nf = nextFixture();
-  if (!t) return `<div class="hero"><h1>Captain's corner</h1></div><section class="panel"><p style="margin:0">You're not captain of a team yet.</p></section>`;
-  const alerts = await q(sb.rpc("captain_alerts", {}));
+  const admin = isAdmin(), mine = isCaptain() ? myTeam() : null;
+  const t = admin ? (S.teams.find(x => x.id === S.capTeam) || mine || S.teams[0] || null) : mine;
+  S.capTeamShown = t?.id;
+  if (!t) return `<div class="hero"><h1>Captain's corner</h1></div><section class="panel"><p style="margin:0">${admin ? "No teams yet. Add teams in League admin first." : "You're not captain of a team yet. The league admin can set you as captain of your team."}</p></section>`;
+  const own = !!mine && mine.id === t.id;
+  const nf = S.fixtures.find(f => f.status === "scheduled" && f.match_date >= today() && (f.home_team_id === t.id || f.away_team_id === t.id));
+  S.capFixture = nf?.id;
+  const squad = own ? S.squad : await q(sb.from("profiles").select("id,first_name,last_name,position,role").eq("team_id", t.id).order("first_name"));
+  const alerts = own ? await q(sb.rpc("captain_alerts", {})) : [];
   const av = nf ? await q(sb.from("availability").select("player_id,status").eq("fixture_id", nf.id)) : [];
   const hq = nf ? await q(sb.from("huddle_questions").select("question").eq("fixture_id", nf.id).eq("team_id", t.id).maybeSingle()) : null;
-  const cnt = k => S.squad.filter(p => (av.find(a=>a.player_id===p.id)?.status||"none") === k).length;
+  const cnt = k => squad.filter(p => (av.find(a=>a.player_id===p.id)?.status||"none") === k).length;
+  const picker = admin && S.teams.length > 1 ? `<div class="field" style="max-width:280px;margin-top:10px"><label for="capteam">Viewing team</label><select class="inp" id="capteam">${S.teams.map(x=>`<option value="${x.id}" ${x.id===t.id?"selected":""}>${esc(x.name)}${mine&&x.id===mine.id?" (yours)":""}</option>`).join("")}</select></div>` : "";
   return `<div class="hero"><span class="label">Captain · ${esc(t.name)}</span><h1>Captain's <em>corner</em></h1><span class="stroke"></span>
-   <p>Look out for your players and set the huddle question.</p></div>
+   <p>${own ? "Look out for your players and set the huddle question." : "League admin view: check availability and set the huddle question for any team."}</p>${picker}</div>
   <div class="grid">
    <section class="panel c8"><div class="subhead"><h2>Availability</h2><span class="label">${nf?fmt(nf.match_date):"No match scheduled"}</span></div>
     ${nf?`<div class="count"><span>In <b>${cnt("in")}</b></span><span>Maybe <b>${cnt("maybe")}</b></span><span>Out <b>${cnt("out")}</b></span><span>No reply <b>${cnt("none")}</b></span></div>
-    <ul class="list" style="margin-top:12px">${S.squad.map(p=>{const s=av.find(a=>a.player_id===p.id)?.status||"none";return `<li><span>${esc(fullName(p))}</span><span class="av ${s}">${{in:"In",maybe:"Maybe",out:"Out",none:"No reply"}[s]}</span></li>`}).join("")}</ul>`:""}</section>
+    <ul class="list" style="margin-top:12px">${squad.map(p=>{const s=av.find(a=>a.player_id===p.id)?.status||"none";return `<li><span>${esc(fullName(p))}</span><span class="av ${s}">${{in:"In",maybe:"Maybe",out:"Out",none:"No reply"}[s]}</span></li>`}).join("")}</ul>`:""}</section>
    <section class="panel c4" style="display:grid;gap:12px;align-content:start"><h2>Look out for</h2>
-    <p style="margin:0;font-size:13.5px;color:var(--muted)">Private to you. Players only appear here if they scored 3 or under this week and asked you to get in touch.</p>
-    ${alerts.length ? alerts.map(a=>`<div class="flag"><span class="label">Asked for a check-in</span><b>${esc(a.first_name)}</b><p>Scored ${a.mood} this week.${a.note_to_captain?` "${esc(a.note_to_captain)}"`:""}</p></div>`).join("") : `<p style="margin:0">Nobody has asked for a check-in this week.</p>`}
+    <p style="margin:0;font-size:13.5px;color:var(--muted)">${own ? "Private to you. Players only appear here if they scored 3 or under this week and asked you to get in touch." : "Check-in alerts are private to each team's own captain, so they don't show in the admin view. Concerns raised with the welfare lead are on the Welfare page."}</p>
+    ${alerts.length ? alerts.map(a=>`<div class="flag"><span class="label">Asked for a check-in</span><b>${esc(a.first_name)}</b><p>Scored ${a.mood} this week.${a.note_to_captain?` "${esc(a.note_to_captain)}"`:""}</p></div>`).join("") : own ? `<p style="margin:0">Nobody has asked for a check-in this week.</p>` : ""}
     <p style="margin:0;font-size:12.5px;color:var(--muted)">Worried about someone? Raise it with the welfare lead below. If anyone is at immediate risk, call 999.</p></section>
    ${nf?`<section class="panel huddle c12"><span class="label">Huddle question for ${fmt(nf.match_date)}</span>
     <div class="chips" style="margin-top:12px">${HQ.map((x,i)=>`<label><input type="radio" name="hq" id="hq${i}" value="${esc(x)}" ${hq?.question===x?"checked":""}><span style="border-color:color-mix(in srgb,var(--accent-ink) 30%,transparent)">${esc(x)}</span></label>`).join("")}</div>
@@ -772,6 +789,15 @@ async ref() {
       <label for="h${f.id}${k}"><input type="checkbox" id="h${f.id}${k}" name="${k}h" checked> Huddle held</label></div>`).join("")}
      <div class="vs" style="order:2">FT</div></div>
      <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><button class="btn" type="submit">Save result</button><button class="btn ghost sm" type="button" data-postpone="${f.id}">Postponed</button><span class="toast" id="rt${f.id}" hidden></span></div></form></section>`).join("")}`;
+},
+async welfare() {
+  const concerns = await q(sb.from("welfare_concerns").select("*").eq("status","open").order("created_at",{ascending:false}));
+  return `<div class="hero"><span class="label">Welfare</span><h1>Welfare <em>concerns</em></h1><span class="stroke"></span>
+   <p>Concerns raised privately by captains and players. Only the welfare lead and league admin can see this page.</p></div>
+  <div class="grid">
+   <section class="panel c12"><h2>Open concerns</h2>${concerns.length?`<ul class="list">${concerns.map(c=>`<li><span><b>${fmt(c.created_at)}</b> · ${esc(c.note)}</span><button class="btn sm ghost" data-close="${c.id}">Mark closed</button></li>`).join("")}</ul>`:`<p style="margin:0">No open concerns.</p>`}</section>
+   <section class="panel c12"><h2>If someone is at risk</h2><p style="margin:0">If anyone is at immediate risk, call 999. For urgent mental health support, call NHS 111 and choose the mental health option, or Samaritans on 116 123 (free, 24/7).</p></section>
+  </div>`;
 },
 async admin() {
   const [signups, players, concerns, events] = await Promise.all([
@@ -825,7 +851,6 @@ async admin() {
     <div class="field"><label for="ep">Points per player</label><input type="number" id="ep" min="0" max="10" value="2"></div></div>
     <button class="btn sm" type="submit" style="justify-self:start">Add event</button></form><span class="toast" id="etoast" hidden></span>
     <p style="margin:10px 0 0;font-size:13px;color:var(--muted)">${events.length} recent events.</p></section>
-   ${isWelfare()?`<section class="panel c12"><h2>Open welfare concerns</h2>${concerns.length?`<ul class="list">${concerns.map(c=>`<li><span><b>${fmt(c.created_at)}</b> · ${esc(c.note)}</span><button class="btn sm ghost" data-close="${c.id}">Mark closed</button></li>`).join("")}</ul>`:`<p style="margin:0">No open concerns.</p>`}</section>`:""}
   </div>`;
 }
 };
@@ -889,13 +914,17 @@ support() {
     catch (err) { toast("dtoast", errMsg(err), true); } };
 },
 captain() {
-  const nf = nextFixture(), t = myTeam();
+  const nf = S.fixtures.find(f => f.id === S.capFixture), t = S.teams.find(x => x.id === S.capTeamShown);
+  if ($("capteam")) $("capteam").onchange = () => { S.capTeam = +$("capteam").value; go("captain"); };
   document.querySelectorAll("[name=hq]").forEach(r => r.onchange = async () => {
     try { await q(sb.from("huddle_questions").upsert({ fixture_id:nf.id, team_id:t.id, question:r.value }, { onConflict:"fixture_id,team_id" })); toast("hqtoast","Saved"); }
     catch (e) { toast("hqtoast", errMsg(e), true); } });
   if ($("concf")) $("concf").onsubmit = async e => { e.preventDefault();
     try { await q(sb.from("welfare_concerns").insert({ raised_by:S.user.id, note:$("conc").value.trim() })); $("conc").value = ""; toast("concto","Sent privately to the welfare lead"); }
     catch (err) { toast("concto", errMsg(err), true); } };
+},
+welfare() {
+  document.querySelectorAll("[data-close]").forEach(b => b.onclick = async () => { b.disabled = true; await q(sb.from("welfare_concerns").update({ status:"closed" }).eq("id", +b.dataset.close)); await go("welfare"); });
 },
 ref() {
   document.querySelectorAll(".reff").forEach(f => f.onsubmit = async e => { e.preventDefault(); const id = +f.dataset.f;
@@ -927,7 +956,7 @@ admin() {
     if (confirm(`Approve ${name}? They'll get an email inviting them to create their player account.`)) { b.disabled = true; sgSet(+b.dataset.sgap, "approved", "Approved – invite email on its way"); } });
   document.querySelectorAll("[data-sgdec]").forEach(b => b.onclick = () => { b.disabled = true; sgSet(+b.dataset.sgdec, "declined", "Marked as declined"); });
   document.querySelectorAll("[data-sgundo]").forEach(b => b.onclick = () => { b.disabled = true; sgSet(+b.dataset.sgundo, "new", "Moved back to New"); });
-  document.querySelectorAll("[data-close]").forEach(b => b.onclick = async () => { await q(sb.from("welfare_concerns").update({ status:"closed" }).eq("id", +b.dataset.close)); await go("admin"); });
+
 }
 };
 
