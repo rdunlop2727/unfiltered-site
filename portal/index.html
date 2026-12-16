@@ -450,7 +450,7 @@ function navHtml() {
   return tabs.map(([v,t]) => `<button role="tab" data-v="${v}" aria-selected="${S.view===v}">${t}</button>`).join("");
 }
 function renderShell() {
-  $("nav").innerHTML = S.user && S.profile ? navHtml() : "";
+  $("nav").innerHTML = S.user && S.profile && (S.profile.approved !== false || isAdmin()) ? navHtml() : "";
   $("who").innerHTML = S.user ? `<span>${esc(S.profile?.first_name || S.user.email)}</span><div class="avatar">${esc(initials(fullName(S.profile)))}</div><button class="btn sm ghost" id="signout">Sign out</button>` : "";
   document.querySelectorAll("#nav button").forEach(b => b.onclick = () => go(b.dataset.v));
   if ($("signout")) $("signout").onclick = async () => { await sb.auth.signOut(); };
@@ -464,6 +464,7 @@ async function go(v) {
     if (S.recovery) { app.innerHTML = resetView(); wireReset(); return; }
     if (!S.profile) { app.innerHTML = `<section class="panel"><h2>Setting up your account…</h2><p>If this doesn't change in a few seconds, refresh the page.</p></section>`; return; }
     if (!S.profile.first_name || !S.profile.mobile || !S.profile.emergency_name) { app.innerHTML = onboardView(); wireOnboard(); return; }
+    if (S.profile.approved === false && !isAdmin()) { $("nav").innerHTML = ""; app.innerHTML = pendingView(); wirePending(); return; }
     const fn = V[v] || V.home;
     app.innerHTML = `<p style="color:var(--muted)">Loading…</p>`;
     app.innerHTML = `<div class="view">${await fn()}</div>`;
@@ -575,6 +576,20 @@ function wireOnboard() {
       await refresh("home");
     } catch (err) { toast("otoast", errMsg(err), true); }
   };
+}
+function pendingView() {
+  return `<div class="hero"><span class="label">Nearly there</span><h1>Waiting for <em>approval</em></h1><span class="stroke"></span>
+   <p>Thanks, ${esc(S.profile.first_name || "")}. Your details are saved and your account is with the league team for approval.</p></div>
+  <div class="grid"><section class="panel c8" style="display:grid;gap:12px">
+   <p style="margin:0">You'll get full access to the portal as soon as you're approved. We usually get to it within a day or two.</p>
+   <p style="margin:0">If you registered on our website and had a <b>"You're in!"</b> email, make sure you created your account with <b>the same email address</b>. This account uses <b>${esc(S.user.email)}</b>.</p>
+   <p style="margin:0">Questions? Email <a href="mailto:hello@unfiltered-club.com">hello@unfiltered-club.com</a>.</p>
+   <div style="display:flex;gap:12px;flex-wrap:wrap"><button class="btn" id="pendcheck">Check again</button><button class="btn ghost" id="pendout">Sign out</button></div>
+  </section>${support()}</div>`;
+}
+function wirePending() {
+  $("pendcheck").onclick = () => refresh("home");
+  $("pendout").onclick = () => sb.auth.signOut();
 }
 function privacyNotice() {
   return `<h2>Privacy notice</h2><div style="display:grid;gap:10px;max-width:75ch;font-size:14.5px">
@@ -846,18 +861,19 @@ async admin() {
   const nextWeek = (Math.max(0, ...S.fixtures.map(f=>f.week)) || 0) + 1;
   return `<div class="hero"><span class="label">League admin · ${esc(S.season?.name||"No season")}</span><h1>Run the <em>league</em></h1><span class="stroke"></span></div>
   <div class="stats">
-   <div class="stat"><span class="label">Players</span><span class="v">${players.length}</span><span class="s">${players.filter(p=>!p.team_id).length} without a team</span></div>
+   <div class="stat"><span class="label">Players</span><span class="v">${players.length}</span><span class="s">${players.filter(p=>!p.team_id).length} without a team${players.some(p=>p.approved===false)?` · <b style="color:#b3541e">${players.filter(p=>p.approved===false).length} awaiting approval</b>`:""}</span></div>
    <div class="stat"><span class="label">Teams</span><span class="v">${S.teams.length}</span><span class="s">${esc(S.season?.name||"")}</span></div>
    <div class="stat"><span class="label">Website sign-ups</span><span class="v">${signups.length}</span><span class="s">${signups.filter(x=>(x.status||"new")==="new").length} waiting for approval</span></div>
    <div class="stat"><span class="label">Open concerns</span><span class="v">${concerns.length}</span><span class="s">With welfare lead</span></div>
   </div>
   <div class="grid">
    <section class="panel c12"><h2>Emergency contacts</h2>${emergencyTable(players, medical)}</section>
-   <section class="panel c12"><h2>Players</h2><div class="tablebox"><table><thead><tr><th style="text-align:left">Name</th><th style="text-align:left">Email</th><th style="text-align:left">Mobile</th><th style="text-align:left">Team</th><th style="text-align:left">Role</th><th></th></tr></thead><tbody>
-    ${players.map(p=>`<tr><td class="tm" style="text-align:left">${esc(fullName(p))}</td><td style="text-align:left;font-family:var(--body)">${esc(p.email)}</td><td style="text-align:left">${esc(p.mobile)}</td>
+   <section class="panel c12"><h2>Players</h2><div class="tablebox"><table><thead><tr><th style="text-align:left">Name</th><th style="text-align:left">Email</th><th style="text-align:left">Mobile</th><th style="text-align:left">Team</th><th style="text-align:left">Role</th><th>Access</th><th></th></tr></thead><tbody>
+    ${[...players].sort((a,b)=>(a.approved===false?0:1)-(b.approved===false?0:1)).map(p=>`<tr><td class="tm" style="text-align:left">${esc(fullName(p))}</td><td style="text-align:left;font-family:var(--body)">${esc(p.email)}</td><td style="text-align:left">${esc(p.mobile)}</td>
      <td style="text-align:left"><select class="inp" id="pt-${p.id}" aria-label="Team for ${esc(fullName(p))}">${teamOpts(p.team_id)}</select></td>
      <td style="text-align:left"><select class="inp" id="pr-${p.id}" aria-label="Role for ${esc(fullName(p))}">${roleOpts(p.role)}</select></td>
-     <td><button class="btn sm" data-psave="${p.id}">Save</button></td></tr>`).join("") || `<tr><td colspan="6" style="text-align:left">No players yet.</td></tr>`}
+     <td>${p.approved===false?`<button class="btn sm" data-papprove="${p.id}">Approve</button>`:`<span style="color:#2b6a1f;font-weight:700">Approved</span>`}</td>
+     <td><button class="btn sm ghost" data-psave="${p.id}">Save</button></td></tr>`).join("") || `<tr><td colspan="7" style="text-align:left">No players yet.</td></tr>`}
    </tbody></table></div><span class="toast" id="pltoast" hidden></span></section>
    <section class="panel c6"><h2>Teams</h2>
     <ul class="list">${S.teams.map(t=>`<li style="flex-wrap:wrap;gap:8px"><span style="display:flex;gap:8px;align-items:center;flex:1 1 220px"><input type="color" id="tcol-${t.id}" value="${esc(t.colour||"#2b6a1f")}" aria-label="Colour of ${esc(t.name)}" style="width:40px;height:36px;border:1px solid var(--line);border-radius:6px;padding:2px;background:var(--bg);flex:none"><input type="text" id="tname-${t.id}" value="${esc(t.name)}" aria-label="Name of ${esc(t.name)}" style="flex:1;min-width:120px"></span>
@@ -970,6 +986,9 @@ ref() {
   document.querySelectorAll("[data-postpone]").forEach(b => b.onclick = async () => { await q(sb.from("fixtures").update({ status:"postponed" }).eq("id", +b.dataset.postpone)); await refresh("ref"); });
 },
 admin() {
+  document.querySelectorAll("[data-papprove]").forEach(b => b.onclick = async () => { b.disabled = true;
+    try { await q(sb.from("profiles").update({ approved:true }).eq("id", b.dataset.papprove)); await refresh("admin"); toast("pltoast","Player approved – they now have full access"); }
+    catch (e) { b.disabled = false; toast("pltoast", errMsg(e), true); } });
   document.querySelectorAll("[data-psave]").forEach(b => b.onclick = async () => { const id = b.dataset.psave;
     try { await q(sb.from("profiles").update({ team_id: $("pt-"+id).value ? +$("pt-"+id).value : null, role: $("pr-"+id).value }).eq("id", id));
       toast("pltoast","Player saved"); if (id === S.user.id) await refresh("admin"); else await loadAll(); }
