@@ -845,10 +845,12 @@ async welfare() {
     q(sb.from("welfare_concerns").select("*").eq("status","open").order("created_at",{ascending:false})),
     q(sb.from("profiles").select("id,first_name,last_name,team_id,mobile,emergency_name,emergency_phone")),
     q(sb.from("medical_info").select("player_id,details"))]);
+  const closed = isAdmin() ? await q(sb.from("welfare_concerns").select("*").eq("status","closed").order("created_at",{ascending:false}).limit(20)) : [];
   return `<div class="hero"><span class="label">Welfare</span><h1>Welfare <em>concerns</em></h1><span class="stroke"></span>
    <p>Concerns raised privately by captains and players. Only the welfare lead and league admin can see this page.</p></div>
   <div class="grid">
    <section class="panel c12"><h2>Open concerns</h2>${concerns.length?`<ul class="list">${concerns.map(c=>`<li><span><b>${fmt(c.created_at)}</b> · ${esc(c.note)}</span><button class="btn sm ghost" data-close="${c.id}">Mark closed</button></li>`).join("")}</ul>`:`<p style="margin:0">No open concerns.</p>`}</section>
+   ${isAdmin() ? `<section class="panel c12"><h2>Recently closed</h2><p style="margin:0 0 10px;font-size:13px;color:var(--muted)">Only league admins see this. Reopen a concern if it was closed by mistake or needs following up again.</p>${closed.length?`<ul class="list">${closed.map(c=>`<li><span><b>${fmt(c.created_at)}</b> · ${esc(c.note)}</span><button class="btn sm ghost" data-reopen="${c.id}">Reopen</button></li>`).join("")}</ul>`:`<p style="margin:0">No closed concerns.</p>`}<span class="toast" id="wtoast" hidden></span></section>` : ""}
    <section class="panel c12"><h2>Emergency contacts</h2>${emergencyTable(players, medical)}</section>
    <section class="panel c12"><h2>If someone is at risk</h2><p style="margin:0">If anyone is at immediate risk, call 999. For urgent mental health support, call NHS 111 and choose the mental health option, or Samaritans on 116 123 (free, 24/7).</p></section>
   </div>`;
@@ -860,6 +862,9 @@ async admin() {
     q(sb.from("welfare_concerns").select("*").eq("status","open").order("created_at",{ascending:false})),
     q(sb.from("events").select("*").order("starts_at",{ascending:false}).limit(20))]);
   const medical = await q(sb.from("medical_info").select("player_id,details"));
+  const seasons = await q(sb.from("seasons").select("*").order("id",{ascending:false}));
+  const dtLocal = v => { const d = new Date(v); return isNaN(d) ? "" : new Date(d.getTime() - d.getTimezoneOffset()*60000).toISOString().slice(0,16); };
+  const inStyle = 'font:inherit;padding:6px;border:1px solid var(--line);border-radius:6px;background:var(--bg)';
   const teamOpts = sel => `<option value="">No team</option>` + S.teams.map(t=>`<option value="${t.id}" ${t.id===sel?"selected":""}>${esc(t.name)}</option>`).join("");
   const roleOpts = sel => ["player","captain","ref","welfare","admin"].map(r=>`<option ${r===sel?"selected":""}>${r}</option>`).join("");
   const nextWeek = (Math.max(0, ...S.fixtures.map(f=>f.week)) || 0) + 1;
@@ -882,7 +887,7 @@ async admin() {
    <section class="panel c6"><h2>Teams</h2>
     <ul class="list">${S.teams.map(t=>`<li style="flex-wrap:wrap;gap:8px"><span style="display:flex;gap:8px;align-items:center;flex:1 1 220px"><input type="color" id="tcol-${t.id}" value="${esc(t.colour||"#2b6a1f")}" aria-label="Colour of ${esc(t.name)}" style="width:40px;height:36px;border:1px solid var(--line);border-radius:6px;padding:2px;background:var(--bg);flex:none"><input type="text" id="tname-${t.id}" value="${esc(t.name)}" aria-label="Name of ${esc(t.name)}" style="flex:1;min-width:120px"></span>
      <select class="inp" id="cap-${t.id}" style="max-width:200px" aria-label="Captain of ${esc(t.name)}"><option value="">No captain</option>${players.filter(p=>p.team_id===t.id).map(p=>`<option value="${p.id}" ${p.id===t.captain_id?"selected":""}>${esc(fullName(p))}</option>`).join("")}</select>
-     <button class="btn sm" data-cap="${t.id}">Save</button></li>`).join("") || "<li>No teams yet.</li>"}</ul>
+     <button class="btn sm" data-cap="${t.id}">Save</button>${(()=>{ const used = players.some(p=>p.team_id===t.id) || S.fixtures.some(f=>f.home_team_id===t.id||f.away_team_id===t.id); return used ? `<span style="font-size:12px;color:var(--muted)">Move its players and delete its fixtures to remove this team</span>` : `<button class="btn sm ghost" data-tdel="${t.id}" data-tname="${esc(t.name)}" style="border-color:var(--bad);color:var(--bad)">Delete</button>`; })()}</li>`).join("") || "<li>No teams yet.</li>"}</ul>
     <form id="teamf" style="gap:10px;margin-top:12px"><div class="row2"><div class="field"><label for="tn">New team name</label><input type="text" id="tn" required></div><div class="field"><label for="tc">Colour</label><input type="color" id="tc" value="#2b6a1f" style="height:42px;width:100%"></div></div>
      <button class="btn sm" type="submit" style="justify-self:start">Add team</button></form><span class="toast" id="ttoast" hidden></span></section>
    <section class="panel c6"><h2>Add a fixture</h2>
@@ -895,16 +900,17 @@ async admin() {
      <button class="btn sm" type="submit" style="justify-self:start" ${S.teams.length<2?"disabled":""}>Add fixture</button></form><span class="toast" id="ftoast" hidden></span>
     <p style="margin:10px 0 0;font-size:13px;color:var(--muted)">${S.fixtures.length} fixtures this season.</p></section>
    <section class="panel c12"><h2>Edit fixtures</h2>
-    <p style="margin:0 0 10px;font-size:13px;color:var(--muted)">Change the week, date, kick-off or teams, then click Save on that row. Delete removes the fixture and any result entered for it.</p>
-    <div class="tablebox"><table><thead><tr><th style="text-align:left">Week</th><th style="text-align:left">Date</th><th style="text-align:left">Kick-off</th><th style="text-align:left">Home</th><th style="text-align:left">Away</th><th style="text-align:left">Status</th><th></th></tr></thead><tbody>
+    <p style="margin:0 0 10px;font-size:13px;color:var(--muted)">Change the week, date, kick-off, teams, status or score, then click Save on that row. Set the status to Upcoming to bring back a postponed match. Delete removes the fixture and any result entered for it.</p>
+    <div class="tablebox"><table><thead><tr><th style="text-align:left">Week</th><th style="text-align:left">Date</th><th style="text-align:left">Kick-off</th><th style="text-align:left">Home</th><th style="text-align:left">Away</th><th style="text-align:left">Status</th><th style="text-align:left">Score</th><th></th></tr></thead><tbody>
     ${S.fixtures.map(f=>`<tr>
      <td style="text-align:left"><input type="number" id="few-${f.id}" min="1" value="${f.week}" aria-label="Week" style="width:64px;font:inherit;padding:6px;border:1px solid var(--line);border-radius:6px;background:var(--bg)"></td>
      <td style="text-align:left"><input type="date" id="fed-${f.id}" value="${esc(f.match_date)}" aria-label="Date" style="font:inherit;padding:6px;border:1px solid var(--line);border-radius:6px;background:var(--bg)"></td>
      <td style="text-align:left"><select class="inp" id="fek-${f.id}" aria-label="Kick-off">${[...new Set(["19:00","19:40","20:20",hm(f.kickoff)])].map(k=>`<option ${k===hm(f.kickoff)?"selected":""}>${k}</option>`).join("")}</select></td>
      <td style="text-align:left"><select class="inp" id="feh-${f.id}" aria-label="Home team">${S.teams.map(t=>`<option value="${t.id}" ${t.id===f.home_team_id?"selected":""}>${esc(t.name)}</option>`).join("")}</select></td>
      <td style="text-align:left"><select class="inp" id="fea-${f.id}" aria-label="Away team">${S.teams.map(t=>`<option value="${t.id}" ${t.id===f.away_team_id?"selected":""}>${esc(t.name)}</option>`).join("")}</select></td>
-     <td style="text-align:left;font-family:var(--body)">${f.status==="played"?`Played ${f.home_goals}–${f.away_goals}`:f.status==="postponed"?"Postponed":"Upcoming"}</td>
-     <td style="white-space:nowrap"><button class="btn sm ghost" data-fsave="${f.id}">Save</button> <button class="btn sm ghost" data-fdel="${f.id}" data-fname="Week ${f.week}: ${esc(teamName(f.home_team_id))} v ${esc(teamName(f.away_team_id))}" style="border-color:var(--bad);color:var(--bad)">Delete</button></td></tr>`).join("") || `<tr><td colspan="7" style="text-align:left">No fixtures yet.</td></tr>`}
+     <td style="text-align:left"><select class="inp" id="fes-${f.id}" aria-label="Status">${[["scheduled","Upcoming"],["played","Played"],["postponed","Postponed"]].map(([v,t])=>`<option value="${v}" ${v===(f.status||"scheduled")?"selected":""}>${t}</option>`).join("")}</select></td>
+     <td style="text-align:left;white-space:nowrap"><input type="number" id="feg1-${f.id}" min="0" max="30" value="${f.home_goals ?? ""}" aria-label="Home goals" style="width:56px;${inStyle}"> – <input type="number" id="feg2-${f.id}" min="0" max="30" value="${f.away_goals ?? ""}" aria-label="Away goals" style="width:56px;${inStyle}"></td>
+     <td style="white-space:nowrap"><button class="btn sm ghost" data-fsave="${f.id}">Save</button> <button class="btn sm ghost" data-fdel="${f.id}" data-fname="Week ${f.week}: ${esc(teamName(f.home_team_id))} v ${esc(teamName(f.away_team_id))}" style="border-color:var(--bad);color:var(--bad)">Delete</button></td></tr>`).join("") || `<tr><td colspan="8" style="text-align:left">No fixtures yet.</td></tr>`}
     </tbody></table></div><span class="toast" id="fetoast" hidden></span></section>
    <section class="panel c12"><h2>Website sign-ups</h2><p style="margin:0 0 10px;font-size:13px;color:var(--muted)">Approve sends them an email from hello@unfiltered-club.com inviting them to create their player account. Decline sends nothing.</p><span class="toast" id="sgtoast" hidden></span><div class="tablebox"><table><thead><tr><th style="text-align:left">Name</th><th style="text-align:left">Email</th><th style="text-align:left">Mobile</th><th style="text-align:left">Joining as</th><th>Date</th><th>Status</th><th></th></tr></thead><tbody>
     ${[...signups].sort((a,b)=>((a.status||"new")==="new"?0:1)-((b.status||"new")==="new"?0:1)).map(s=>{ const st=s.status||"new";
@@ -920,6 +926,27 @@ async admin() {
     <div class="field"><label for="ep">Points per player</label><input type="number" id="ep" min="0" max="10" value="2"></div></div>
     <button class="btn sm" type="submit" style="justify-self:start">Add event</button></form><span class="toast" id="etoast" hidden></span>
     <p style="margin:10px 0 0;font-size:13px;color:var(--muted)">${events.length} recent events.</p></section>
+   <section class="panel c12"><h2>Edit events</h2>
+    <p style="margin:0 0 10px;font-size:13px;color:var(--muted)">Change an event's details and click Save, or delete it if it's cancelled. Deleting also removes everyone's "I'm in" replies.</p>
+    <div class="tablebox"><table><thead><tr><th style="text-align:left">Title</th><th style="text-align:left">Starts</th><th style="text-align:left">Points</th><th style="text-align:left">Description</th><th></th></tr></thead><tbody>
+    ${events.map(e=>`<tr>
+     <td style="text-align:left"><input type="text" id="evt-${e.id}" value="${esc(e.title)}" aria-label="Title" style="min-width:180px;${inStyle}"></td>
+     <td style="text-align:left"><input type="datetime-local" id="evs-${e.id}" value="${dtLocal(e.starts_at)}" aria-label="Starts" style="${inStyle}"></td>
+     <td style="text-align:left"><input type="number" id="evp-${e.id}" min="0" max="10" value="${e.points ?? 0}" aria-label="Points per player" style="width:64px;${inStyle}"></td>
+     <td style="text-align:left"><input type="text" id="evd-${e.id}" value="${esc(e.description||"")}" aria-label="Description" style="min-width:220px;width:100%;${inStyle}"></td>
+     <td style="white-space:nowrap"><button class="btn sm ghost" data-esave="${e.id}">Save</button> <button class="btn sm ghost" data-edel="${e.id}" data-ename="${esc(e.title)}" style="border-color:var(--bad);color:var(--bad)">Delete</button></td></tr>`).join("") || `<tr><td colspan="5" style="text-align:left">No events yet.</td></tr>`}
+    </tbody></table></div><span class="toast" id="evtoast" hidden></span></section>
+   <section class="panel c12"><h2>Seasons</h2>
+    <p style="margin:0 0 10px;font-size:13px;color:var(--muted)">The current season is the one players see: its teams, fixtures and table. Starting a new season doesn't change anything until you make it current.</p>
+    <div class="tablebox"><table><thead><tr><th style="text-align:left">Season</th><th style="text-align:left">Match night</th><th style="text-align:left">Status</th><th></th></tr></thead><tbody>
+    ${seasons.map(x=>`<tr>
+     <td style="text-align:left"><input type="text" id="sn-${x.id}" value="${esc(x.name||"")}" aria-label="Season name" style="min-width:160px;${inStyle}"></td>
+     <td style="text-align:left"><input type="text" id="sm-${x.id}" value="${esc(x.match_night||"")}" aria-label="Match night" placeholder="Wednesday nights" style="min-width:160px;${inStyle}"></td>
+     <td style="text-align:left;font-family:var(--body)">${x.is_current?`<b style="color:#2b6a1f">Current</b>`:"Not current"}</td>
+     <td style="white-space:nowrap"><button class="btn sm ghost" data-ssave="${x.id}">Save</button>${x.is_current?"":` <button class="btn sm" data-scur="${x.id}" data-sname="${esc(x.name||"this season")}">Make current</button>`}</td></tr>`).join("") || `<tr><td colspan="4" style="text-align:left">No seasons yet.</td></tr>`}
+    </tbody></table></div>
+    <form id="snewf" style="gap:10px;margin-top:12px"><div class="row2"><div class="field"><label for="snn">New season name</label><input type="text" id="snn" required placeholder="Season 2"></div><div class="field"><label for="snm">Match night</label><input type="text" id="snm" placeholder="Wednesday nights" value="${esc(S.season?.match_night||"")}"></div></div>
+     <button class="btn sm" type="submit" style="justify-self:start">Start a new season</button></form><span class="toast" id="stoast" hidden></span></section>
   </div>`;
 }
 };
@@ -998,6 +1025,10 @@ captain() {
     catch (err) { toast("concto", errMsg(err), true); } };
 },
 welfare() {
+  document.querySelectorAll("[data-reopen]").forEach(b => b.onclick = async () => { if (!isAdmin()) return; b.disabled = true;
+    try { const rows = await q(sb.from("welfare_concerns").update({ status:"open" }).eq("id", +b.dataset.reopen).select("id"));
+      if (!rows || !rows.length) { b.disabled = false; return toast("wtoast","That concern wasn't reopened: the database doesn't allow it yet.", true); }
+      await go("welfare"); } catch (err) { b.disabled = false; toast("wtoast", errMsg(err), true); } });
   document.querySelectorAll("[data-close]").forEach(b => b.onclick = async () => { b.disabled = true; await q(sb.from("welfare_concerns").update({ status:"closed" }).eq("id", +b.dataset.close)); await go("welfare"); });
 },
 ref() {
@@ -1033,8 +1064,11 @@ admin() {
     const home = +$("feh-"+id).value, away = +$("fea-"+id).value, date = $("fed-"+id).value, week = +$("few-"+id).value;
     if (home === away) return toast("fetoast","Pick two different teams", true);
     if (!date || !week) return toast("fetoast","Every fixture needs a week and a date", true);
+    const status = $("fes-"+id).value, g1 = $("feg1-"+id).value, g2 = $("feg2-"+id).value;
+    if (status === "played" && (g1 === "" || g2 === "")) return toast("fetoast","Enter both scores for a played match", true);
+    const score = status === "played" ? { home_goals:+g1, away_goals:+g2 } : { home_goals:null, away_goals:null };
     b.disabled = true;
-    try { const rows = await q(sb.from("fixtures").update({ week, match_date:date, kickoff:$("fek-"+id).value, home_team_id:home, away_team_id:away }).eq("id", id).select("id"));
+    try { const rows = await q(sb.from("fixtures").update({ week, match_date:date, kickoff:$("fek-"+id).value, home_team_id:home, away_team_id:away, status, ...score }).eq("id", id).select("id"));
       if (!rows || !rows.length) { b.disabled = false; return toast("fetoast","That change wasn't saved: your account isn't allowed to edit fixtures.", true); }
       await refresh("admin"); toast("fetoast","Fixture updated"); } catch (err) { b.disabled = false; toast("fetoast", errMsg(err), true); } });
   document.querySelectorAll("[data-fdel]").forEach(b => b.onclick = async () => { const id = +b.dataset.fdel;
@@ -1046,6 +1080,37 @@ admin() {
   $("evf").onsubmit = async e => { e.preventDefault();
     try { await q(sb.from("events").insert({ title:$("et").value.trim(), description:$("ed").value.trim(), starts_at:new Date($("es").value).toISOString(), points:+$("ep").value||0 }));
       await refresh("admin"); } catch (err) { toast("etoast", errMsg(err), true); } };
+  // Admin edits: rows that come back empty mean the database refused the change for this account.
+  const adminWrite = async (b, toastId, req, okMsg, noMsg) => { b.disabled = true;
+    try { const rows = await q(req); if (!rows || !rows.length) { b.disabled = false; return toast(toastId, noMsg, true); }
+      await refresh("admin"); toast(toastId, okMsg); } catch (err) { b.disabled = false; toast(toastId, errMsg(err), true); } };
+  document.querySelectorAll("[data-esave]").forEach(b => b.onclick = () => { const id = +b.dataset.esave;
+    const title = $("evt-"+id).value.trim(), when = $("evs-"+id).value;
+    if (!title || !when) return toast("evtoast","Every event needs a title and a start time", true);
+    adminWrite(b, "evtoast", sb.from("events").update({ title, description:$("evd-"+id).value.trim(), starts_at:new Date(when).toISOString(), points:+$("evp-"+id).value||0 }).eq("id", id).select("id"),
+      "Event updated", "That change wasn't saved: the database doesn't allow editing events yet."); });
+  document.querySelectorAll("[data-edel]").forEach(b => b.onclick = () => {
+    if (!confirm(`Delete "${b.dataset.ename}"? Everyone's replies to it are removed too. This can't be undone.`)) return;
+    adminWrite(b, "evtoast", sb.from("events").delete().eq("id", +b.dataset.edel).select("id"),
+      "Event deleted", "That event wasn't deleted: the database doesn't allow deleting events yet."); });
+  document.querySelectorAll("[data-tdel]").forEach(b => b.onclick = () => {
+    if (!confirm(`Delete the team ${b.dataset.tname}? This can't be undone.`)) return;
+    adminWrite(b, "ttoast", sb.from("teams").delete().eq("id", +b.dataset.tdel).select("id"),
+      "Team deleted", "That team wasn't deleted: the database doesn't allow deleting teams yet."); });
+  document.querySelectorAll("[data-ssave]").forEach(b => b.onclick = () => { const id = +b.dataset.ssave, name = $("sn-"+id).value.trim();
+    if (!name) return toast("stoast","Every season needs a name", true);
+    adminWrite(b, "stoast", sb.from("seasons").update({ name, match_night:$("sm-"+id).value.trim() }).eq("id", id).select("id"),
+      "Season updated", "That change wasn't saved: the database doesn't allow editing seasons yet."); });
+  document.querySelectorAll("[data-scur]").forEach(b => b.onclick = async () => { const id = +b.dataset.scur;
+    if (!confirm(`Make ${b.dataset.sname} the current season? Players will see its teams, fixtures and table instead.`)) return;
+    b.disabled = true;
+    try { const on = await q(sb.from("seasons").update({ is_current:true }).eq("id", id).select("id"));
+      if (!on || !on.length) { b.disabled = false; return toast("stoast","That change wasn't saved: the database doesn't allow editing seasons yet.", true); }
+      await q(sb.from("seasons").update({ is_current:false }).neq("id", id).eq("is_current", true));
+      await refresh("admin"); toast("stoast","Current season changed"); } catch (err) { b.disabled = false; toast("stoast", errMsg(err), true); } });
+  $("snewf").onsubmit = async e => { e.preventDefault(); const btn = e.submitter || $("snewf").querySelector("button");
+    adminWrite(btn, "stoast", sb.from("seasons").insert({ name:$("snn").value.trim(), match_night:$("snm").value.trim(), is_current:false }).select("id"),
+      "New season added. Make it current when you're ready to switch.", "The season wasn't added: the database doesn't allow adding seasons yet."); };
   const sgSet = async (id, status, msg) => {
     try { await q(sb.from("interest_signups").update({ status, reviewed_at: new Date().toISOString() }).eq("id", id)); await refresh("admin"); toast("sgtoast", msg); }
     catch (e) { toast("sgtoast", errMsg(e), true); } };
