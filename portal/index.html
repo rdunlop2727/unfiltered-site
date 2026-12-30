@@ -894,6 +894,18 @@ async admin() {
      <div class="field"><label for="fk">Kick-off</label><select class="inp" id="fk"><option>19:00</option><option>19:40</option><option>20:20</option></select></div></div>
      <button class="btn sm" type="submit" style="justify-self:start" ${S.teams.length<2?"disabled":""}>Add fixture</button></form><span class="toast" id="ftoast" hidden></span>
     <p style="margin:10px 0 0;font-size:13px;color:var(--muted)">${S.fixtures.length} fixtures this season.</p></section>
+   <section class="panel c12"><h2>Edit fixtures</h2>
+    <p style="margin:0 0 10px;font-size:13px;color:var(--muted)">Change the week, date, kick-off or teams, then click Save on that row. Delete removes the fixture and any result entered for it.</p>
+    <div class="tablebox"><table><thead><tr><th style="text-align:left">Week</th><th style="text-align:left">Date</th><th style="text-align:left">Kick-off</th><th style="text-align:left">Home</th><th style="text-align:left">Away</th><th style="text-align:left">Status</th><th></th></tr></thead><tbody>
+    ${S.fixtures.map(f=>`<tr>
+     <td style="text-align:left"><input type="number" id="few-${f.id}" min="1" value="${f.week}" aria-label="Week" style="width:64px;font:inherit;padding:6px;border:1px solid var(--line);border-radius:6px;background:var(--bg)"></td>
+     <td style="text-align:left"><input type="date" id="fed-${f.id}" value="${esc(f.match_date)}" aria-label="Date" style="font:inherit;padding:6px;border:1px solid var(--line);border-radius:6px;background:var(--bg)"></td>
+     <td style="text-align:left"><select class="inp" id="fek-${f.id}" aria-label="Kick-off">${[...new Set(["19:00","19:40","20:20",hm(f.kickoff)])].map(k=>`<option ${k===hm(f.kickoff)?"selected":""}>${k}</option>`).join("")}</select></td>
+     <td style="text-align:left"><select class="inp" id="feh-${f.id}" aria-label="Home team">${S.teams.map(t=>`<option value="${t.id}" ${t.id===f.home_team_id?"selected":""}>${esc(t.name)}</option>`).join("")}</select></td>
+     <td style="text-align:left"><select class="inp" id="fea-${f.id}" aria-label="Away team">${S.teams.map(t=>`<option value="${t.id}" ${t.id===f.away_team_id?"selected":""}>${esc(t.name)}</option>`).join("")}</select></td>
+     <td style="text-align:left;font-family:var(--body)">${f.status==="played"?`Played ${f.home_goals}–${f.away_goals}`:f.status==="postponed"?"Postponed":"Upcoming"}</td>
+     <td style="white-space:nowrap"><button class="btn sm ghost" data-fsave="${f.id}">Save</button> <button class="btn sm ghost" data-fdel="${f.id}" data-fname="Week ${f.week}: ${esc(teamName(f.home_team_id))} v ${esc(teamName(f.away_team_id))}" style="border-color:var(--bad);color:var(--bad)">Delete</button></td></tr>`).join("") || `<tr><td colspan="7" style="text-align:left">No fixtures yet.</td></tr>`}
+    </tbody></table></div><span class="toast" id="fetoast" hidden></span></section>
    <section class="panel c12"><h2>Website sign-ups</h2><p style="margin:0 0 10px;font-size:13px;color:var(--muted)">Approve sends them an email from hello@unfiltered-club.com inviting them to create their player account. Decline sends nothing.</p><span class="toast" id="sgtoast" hidden></span><div class="tablebox"><table><thead><tr><th style="text-align:left">Name</th><th style="text-align:left">Email</th><th style="text-align:left">Mobile</th><th style="text-align:left">Joining as</th><th>Date</th><th>Status</th><th></th></tr></thead><tbody>
     ${[...signups].sort((a,b)=>((a.status||"new")==="new"?0:1)-((b.status||"new")==="new"?0:1)).map(s=>{ const st=s.status||"new";
       const badge = st==="approved" ? `<span style="color:#2b6a1f;font-weight:700">Approved</span>` : st==="declined" ? `<span style="color:var(--muted)">Declined</span>` : `<span style="color:#b3541e;font-weight:700">New</span>`;
@@ -1017,6 +1029,20 @@ admin() {
     if ($("fh").value === $("fa").value) return toast("ftoast","Pick two different teams", true);
     try { await q(sb.from("fixtures").insert({ season_id:S.season.id, week:+$("fw").value, match_date:$("fd").value, kickoff:$("fk").value, home_team_id:+$("fh").value, away_team_id:+$("fa").value }));
       await refresh("admin"); toast("ftoast","Fixture added"); } catch (err) { toast("ftoast", errMsg(err), true); } };
+  document.querySelectorAll("[data-fsave]").forEach(b => b.onclick = async () => { const id = +b.dataset.fsave;
+    const home = +$("feh-"+id).value, away = +$("fea-"+id).value, date = $("fed-"+id).value, week = +$("few-"+id).value;
+    if (home === away) return toast("fetoast","Pick two different teams", true);
+    if (!date || !week) return toast("fetoast","Every fixture needs a week and a date", true);
+    b.disabled = true;
+    try { const rows = await q(sb.from("fixtures").update({ week, match_date:date, kickoff:$("fek-"+id).value, home_team_id:home, away_team_id:away }).eq("id", id).select("id"));
+      if (!rows || !rows.length) { b.disabled = false; return toast("fetoast","That change wasn't saved: your account isn't allowed to edit fixtures.", true); }
+      await refresh("admin"); toast("fetoast","Fixture updated"); } catch (err) { b.disabled = false; toast("fetoast", errMsg(err), true); } });
+  document.querySelectorAll("[data-fdel]").forEach(b => b.onclick = async () => { const id = +b.dataset.fdel;
+    if (!confirm(`Delete ${b.dataset.fname}? Any result entered for it is removed too. This can't be undone.`)) return;
+    b.disabled = true;
+    try { const rows = await q(sb.from("fixtures").delete().eq("id", id).select("id"));
+      if (!rows || !rows.length) { b.disabled = false; return toast("fetoast","That fixture wasn't deleted: the database doesn't allow deleting fixtures yet.", true); }
+      await refresh("admin"); toast("fetoast","Fixture deleted"); } catch (err) { b.disabled = false; toast("fetoast", errMsg(err), true); } });
   $("evf").onsubmit = async e => { e.preventDefault();
     try { await q(sb.from("events").insert({ title:$("et").value.trim(), description:$("ed").value.trim(), starts_at:new Date($("es").value).toISOString(), points:+$("ep").value||0 }));
       await refresh("admin"); } catch (err) { toast("etoast", errMsg(err), true); } };
