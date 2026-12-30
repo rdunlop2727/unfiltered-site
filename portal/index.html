@@ -882,7 +882,8 @@ async admin() {
   </div>
   <div class="grid">
    <section class="panel c12"><h2>Emergency contacts</h2>${emergencyTable(players, medical)}</section>
-   <section class="panel c12"><h2>Players</h2><div class="tablebox"><table><thead><tr><th style="text-align:left">Name</th><th style="text-align:left">Email</th><th style="text-align:left">Mobile</th><th style="text-align:left">Team</th><th style="text-align:left">Role</th><th>Access</th><th></th></tr></thead><tbody>
+   <section class="panel c12"><h2>Players</h2>${(()=>{ const have = new Set(players.map(p=>String(p.email||"").toLowerCase())); const waiting = signups.filter(x=>x.status==="approved" && !have.has(String(x.email||"").toLowerCase()));
+     return `<p style="margin:0 0 10px;font-size:13px;color:var(--muted)">Players appear here once they've created their portal account. To put someone in a team, pick the team on their row and click Save.${waiting.length?` <b style="color:#b3541e">${waiting.length} approved sign-up${waiting.length>1?"s haven't":" hasn't"} created an account yet:</b> ${waiting.map(x=>esc(x.full_name||x.email)).join(", ")}.`:""}</p>`; })()}<div class="tablebox"><table><thead><tr><th style="text-align:left">Name</th><th style="text-align:left">Email</th><th style="text-align:left">Mobile</th><th style="text-align:left">Team</th><th style="text-align:left">Role</th><th>Access</th><th></th></tr></thead><tbody>
     ${[...players].sort((a,b)=>(a.approved===false?0:1)-(b.approved===false?0:1)).map(p=>`<tr><td class="tm" style="text-align:left">${esc(fullName(p))}</td><td style="text-align:left;font-family:var(--body)">${esc(p.email)}</td><td style="text-align:left">${esc(p.mobile)}</td>
      <td style="text-align:left"><select class="inp" id="pt-${p.id}" aria-label="Team for ${esc(fullName(p))}">${teamOpts(p.team_id)}</select></td>
      <td style="text-align:left"><select class="inp" id="pr-${p.id}" aria-label="Role for ${esc(fullName(p))}">${roleOpts(p.role)}</select></td>
@@ -891,7 +892,7 @@ async admin() {
    </tbody></table></div><span class="toast" id="pltoast" hidden></span></section>
    <section class="panel c6"><h2>Teams</h2>
     <ul class="list">${S.teams.map(t=>`<li style="flex-wrap:wrap;gap:8px"><span style="display:flex;gap:8px;align-items:center;flex:1 1 220px"><input type="color" id="tcol-${t.id}" value="${esc(t.colour||"#2b6a1f")}" aria-label="Colour of ${esc(t.name)}" style="width:40px;height:36px;border:1px solid var(--line);border-radius:6px;padding:2px;background:var(--bg);flex:none"><input type="text" id="tname-${t.id}" value="${esc(t.name)}" aria-label="Name of ${esc(t.name)}" style="flex:1;min-width:120px"></span>
-     <select class="inp" id="cap-${t.id}" style="max-width:200px" aria-label="Captain of ${esc(t.name)}"><option value="">No captain</option>${players.filter(p=>p.team_id===t.id).map(p=>`<option value="${p.id}" ${p.id===t.captain_id?"selected":""}>${esc(fullName(p))}</option>`).join("")}</select>
+     <select class="inp" id="cap-${t.id}" style="max-width:200px" aria-label="Captain of ${esc(t.name)}" title="Only players already in this team can be captain"><option value="">${players.some(p=>p.team_id===t.id)?"No captain":"Add players to this team first"}</option>${players.filter(p=>p.team_id===t.id).map(p=>`<option value="${p.id}" ${p.id===t.captain_id?"selected":""}>${esc(fullName(p))}</option>`).join("")}</select>
      <button class="btn sm" data-cap="${t.id}">Save</button>${(()=>{ const used = players.some(p=>p.team_id===t.id) || S.fixtures.some(f=>f.home_team_id===t.id||f.away_team_id===t.id); return used ? `<span style="font-size:12px;color:var(--muted)">Move its players and delete its fixtures to remove this team</span>` : `<button class="btn sm ghost" data-tdel="${t.id}" data-tname="${esc(t.name)}" style="border-color:var(--bad);color:var(--bad)">Delete</button>`; })()}</li>`).join("") || "<li>No teams yet.</li>"}</ul>
     <form id="teamf" style="gap:10px;margin-top:12px"><div class="row2"><div class="field"><label for="tn">New team name</label><input type="text" id="tn" required></div><div class="field"><label for="tc">Colour</label><input type="color" id="tc" value="#2b6a1f" style="height:42px;width:100%"></div></div>
      <button class="btn sm" type="submit" style="justify-self:start">Add team</button></form><span class="toast" id="ttoast" hidden></span></section>
@@ -1053,9 +1054,11 @@ admin() {
     try { await q(sb.from("profiles").update({ approved:true }).eq("id", b.dataset.papprove)); await refresh("admin"); toast("pltoast","Player approved – they now have full access"); }
     catch (e) { b.disabled = false; toast("pltoast", errMsg(e), true); } });
   document.querySelectorAll("[data-psave]").forEach(b => b.onclick = async () => { const id = b.dataset.psave;
-    try { await q(sb.from("profiles").update({ team_id: $("pt-"+id).value ? +$("pt-"+id).value : null, role: $("pr-"+id).value }).eq("id", id));
-      toast("pltoast","Player saved"); if (id === S.user.id) await refresh("admin"); else await loadAll(); }
-    catch (e) { toast("pltoast", errMsg(e), true); } });
+    b.disabled = true;
+    try { const rows = await q(sb.from("profiles").update({ team_id: $("pt-"+id).value ? +$("pt-"+id).value : null, role: $("pr-"+id).value }).eq("id", id).select("id"));
+      if (!rows || !rows.length) { b.disabled = false; return toast("pltoast","That player wasn't saved: the database doesn't allow admins to change other players yet.", true); }
+      await refresh("admin"); toast("pltoast","Player saved"); }
+    catch (e) { b.disabled = false; toast("pltoast", errMsg(e), true); } });
   document.querySelectorAll("[data-cap]").forEach(b => b.onclick = async () => { const id = +b.dataset.cap;
     const name = $("tname-"+id).value.trim(); if (!name) return toast("ttoast", "Team name can't be empty", true);
     try { await q(sb.from("teams").update({ name, colour: $("tcol-"+id).value, captain_id: $("cap-"+id).value || null }).eq("id", id)); await refresh("admin"); toast("ttoast", "Team saved"); } catch (e) { toast("ttoast", /duplicate|unique/i.test(errMsg(e)) ? "There's already a team with that name this season." : errMsg(e), true); } });
